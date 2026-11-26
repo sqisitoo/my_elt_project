@@ -4,7 +4,9 @@ from airflow.sdk import dag
 from plugins.common.utils.dbt import build_dbt_command
 
 
-@dag(dag_id="dbt_seed_dag", schedule=None)
+# max_active_runs=1: two concurrent `dbt seed` runs would truncate and reload the same table
+# and share `target/`, so a double-click on "Trigger" must queue, not race.
+@dag(dag_id="dbt_seed_dag", schedule=None, max_active_runs=1)
 def dbt_seed():
     """
     Manual DAG that loads the dbt seeds (``tag:seed_layer``, today only ``cities_config``).

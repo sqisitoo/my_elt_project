@@ -39,8 +39,19 @@ def test_seed_dag_tasks_exist(seed_dag):
     assert set(seed_dag.task_ids) == {"run_dbt_seed"}
 
 
+def test_seed_task_runs_dbt_seed(seed_dag):
+    """The subcommand right after the dbt binary must be `seed`, not e.g. `build` or `run`."""
+    cmd = seed_dag.get_task("run_dbt_seed").bash_command
+    assert cmd.split()[1] == "seed"
+
+
 
 def test_seed_task_does_not_exclude_seed_layer(seed_dag):
     """The daily DAGs exclude the seeds; if this DAG excluded them too, nothing would load them."""
     cmd = seed_dag.get_task("run_dbt_seed").bash_command
     assert f"--exclude {SEED_EXCLUDE}" not in cmd
+
+
+def test_seed_dag_allows_one_active_run(seed_dag):
+    """Two concurrent seed runs would reload the same table and share dbt's target/."""
+    assert seed_dag.max_active_runs == 1
