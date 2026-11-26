@@ -115,8 +115,10 @@ def weather_snowflake_dag():
 
     get_cities_config_task = get_cities_config()
     extract_tasks_group = extract_data.expand(city_info=get_cities_config_task)
-    # logical_date is injected by Airflow at runtime, not a missing argument
-    load_to_snowflake_task = load_to_snowflake()  # type: ignore[call-arg]
+    # call-arg: logical_date is injected by Airflow at runtime, not a missing argument.
+    # misc: Airflow types the decorated task's __call__ as an instance attribute, so mypy
+    # cannot resolve the call at all.
+    load_to_snowflake_task = load_to_snowflake()  # type: ignore[call-arg, misc]
     extract_tasks_group >> load_to_snowflake_task >> run_dbt_source_freshness >> run_dbt_build
 
 
