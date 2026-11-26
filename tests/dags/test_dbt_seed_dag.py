@@ -45,7 +45,6 @@ def test_seed_task_runs_dbt_seed(seed_dag):
     assert cmd.split()[1] == "seed"
 
 
-
 def test_seed_task_does_not_exclude_seed_layer(seed_dag):
     """The daily DAGs exclude the seeds; if this DAG excluded them too, nothing would load them."""
     cmd = seed_dag.get_task("run_dbt_seed").bash_command

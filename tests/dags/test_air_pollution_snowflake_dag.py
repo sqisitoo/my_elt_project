@@ -80,7 +80,6 @@ def test_load_to_snowflake_tolerates_skipped_cities(air_pollution_dag):
     assert load_to_snowflake.trigger_rule == TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS
 
 
-
 def test_dbt_source_freshness_task_use_proper_selector(air_pollution_dag):
     cmd = air_pollution_dag.get_task("run_dbt_source_freshness").bash_command
     assert f"--select {FRESHNESS_SELECTOR}" in cmd
