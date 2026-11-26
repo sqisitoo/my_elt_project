@@ -20,4 +20,21 @@ def test_build_dbt_command_includes_subcommand():
 
 
 def test_build_dbt_command_includes_select():
-    assert "--select model_name" in build_dbt_command("build", "model_name")
+    assert "--select model_name" in build_dbt_command("build", select="model_name")
+
+
+def test_build_dbt_command_includes_exclude():
+    assert "--exclude tag:seed_layer" in build_dbt_command("build", exclude="tag:seed_layer")
+
+
+def test_build_dbt_command_omits_empty_selectors():
+    cmd = build_dbt_command("build")
+
+    assert "--select" not in cmd
+    assert "--exclude" not in cmd
+    assert cmd == cmd.strip()
+
+
+def test_build_dbt_command_selectors_are_keyword_only():
+    with pytest.raises(TypeError):
+        build_dbt_command("build", "model_name")  # type: ignore[misc]

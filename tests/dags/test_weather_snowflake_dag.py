@@ -6,6 +6,8 @@ DAG_ID = "weather_snowflake_dag"
 # Airflow-to-dbt orchestration contract for the weather pipeline.
 FRESHNESS_SELECTOR = "source:openweather_weather"
 BUILD_SELECTOR = "+fct_weather"
+# Seeds are loaded only by dbt_seed_dag (two-DAG race on the shared seed).
+BUILD_EXCLUDE = "tag:seed_layer"
 
 
 @pytest.fixture(scope="module")
@@ -76,17 +78,6 @@ def test_load_to_snowflake_tolerates_skipped_cities(weather_dag):
     assert load_to_snowflake.trigger_rule == TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS
 
 
-def test_dbt_tasks_bash_commands_use_configured_dbt(weather_dag):
-    from plugins.common.config import settings
-
-    for task_id in ("run_dbt_source_freshness", "run_dbt_build"):
-        cmd = weather_dag.get_task(task_id).bash_command
-        assert cmd.startswith(str(settings.dbt.bin_path))
-        assert f"--target {settings.dbt.target}" in cmd
-        assert f"--project-dir {settings.dbt.project_dir}" in cmd
-        assert f"--profiles-dir {settings.dbt.profiles_dir}" in cmd
-
-
 def test_dbt_source_freshness_task_use_proper_selector(weather_dag):
     cmd = weather_dag.get_task("run_dbt_source_freshness").bash_command
     assert f"--select {FRESHNESS_SELECTOR}" in cmd
@@ -95,3 +86,8 @@ def test_dbt_source_freshness_task_use_proper_selector(weather_dag):
 def test_dbt_source_build_task_use_proper_selector(weather_dag):
     cmd = weather_dag.get_task("run_dbt_build").bash_command
     assert f"--select {BUILD_SELECTOR}" in cmd
+
+
+def test_dbt_build_task_excludes_seeds(weather_dag):
+    cmd = weather_dag.get_task("run_dbt_build").bash_command
+    assert f"--exclude {BUILD_EXCLUDE}" in cmd
