@@ -46,8 +46,12 @@ Snowflake RAW via `COPY INTO` from external stages → dbt staging/marts models.
 ## Layout
 
 - `dags/` — thin DAG definitions (`weather_snowflake_dag`, `air_pollution_snowflake_dag`)
-  plus `dbt_debug.py` (debug DAG `__test_dbt_integration`, `schedule=None`). The debug DAG
-  IS in the dag-bag, so DAG-contract tests must account for it.
+  plus two manual DAGs with `schedule=None`:
+  - `dbt_seed.py` (`dbt_seed_dag`, `max_active_runs=1`) is the only writer of the dbt
+    seeds. When to run it is in its docstring and in Data correctness invariants.
+  - `dbt_debug.py` (debug DAG `__test_dbt_integration`).
+
+  Both manual DAGs ARE in the dag-bag, so DAG-contract tests must account for them.
 - `plugins/common/clients/` — `OpenWeatherApiClient`, `S3Service`, `SnowflakeClient`
   (`COPY INTO` by partition prefix, no `FILES`; `FORCE = FALSE` +
   `LOAD_UNCERTAIN_FILES = TRUE`, ADR-0004).
@@ -119,8 +123,9 @@ Snowflake RAW via `COPY INTO` from external stages → dbt staging/marts models.
   boundary (unique/not_null on surrogates, not_null/relationships on FKs, plus a grain
   test) — the join can break them, and they are the mart's public contract.
 - That rule covers data, not concurrency. Do NOT remove `unique` on `location_id` in
-  `stg_internal__locations` as redundant: it is the test that caught the two-DAG race (see
-  Known open defects).
+  `stg_internal__locations` as redundant. It is the test that caught the two-DAG race on
+  the seed (fixed 2026-11-26 by `dbt_seed_dag`), and it is still what catches a doubled
+  seed load.
 - **Measure completeness** (ADR-0002): structural columns and measures the source always
   provides → `not_null`, default severity. Measures where absence is legal (`rain_1h_mm`,
   `snow_1h_mm`, `wind_gust_*`) → no `not_null`; the description says what NULL means.
@@ -216,6 +221,11 @@ mean the phases defined there.
   `SYSDATE()`, evaluated once per `COPY INTO`, so it ties within a run; the file name
   breaks the tie because the write-attempt timestamp sits left of the chunk index
   (ADR-0003). The goal is reproducible builds. Rationale repeated above each `qualify`.
+- **Seeds are loaded only by `dbt_seed_dag`**, a manual DAG. The daily builds run with
+  `--exclude tag:seed_layer`. `get_cities_config` reads `cities_config.csv` directly, while
+  `dim_location` reads the seed table, and nothing keeps the two in step automatically.
+  Run the seed DAG once on an empty warehouse, after every change to the CSV, and only
+  while the daily DAGs are not running. The reasons are in the DAG docstring.
 - Boundary-hour duplicates in weather are fixed in the client (`< end_ts`); the staging
   dedup stays as protection against backfills and re-runs.
 - `SnowflakeClient` interpolates the prefix into SQL as a string; it comes from
@@ -224,22 +234,22 @@ mean the phases defined there.
 
 ## Known open defects
 
-- **Two DAGs share part of the dbt graph and CAN race** (seed `cities_config`,
-  `stg_internal__locations`, `dim_location`). Both are `@daily` with the same
-  `start_date`; caught live as a doubled seed. Until fixed:
-  - Do NOT make `stg_internal__locations` or `dim_location` tables — today only the
-    atomicity of `create or replace view` protects them.
-  - Unpause the two DAGs one at a time. Unpausing with `catchup=False` creates the latest
-    scheduled run immediately, so unpausing both together starts them in the same
-    second. On 2026-10-24 that failed all three tries of the air DAG's `run_dbt_build`,
-    most likely because both DAGs retried with the same `retry_delay` and collided again.
-  - A green run is not a healthy run: retries hide the race, it shows only in
+- **The two daily DAGs still share part of the dbt graph and `target/`.** The seed race
+  is fixed (2026-11-26, `dbt_seed_dag`, see Data correctness invariants). What remains:
+  - Both DAGs write dbt artifacts to the same `target/` (no `--target-path`), and
+    `max_active_runs` is unset on them, so a backfill collides with itself too.
+    Concurrent builds overwrite each other's `run_results.json`, `manifest.json` and
+    `partial_parse.msgpack`. Warehouse data is unaffected. The damage is to anything that
+    reads the artifacts. Fix is scheduled with alerting (phase 4c): a per-run
+    `--target-path` (not derived from `run_id`).
+  - Both DAGs still rebuild `stg_internal__locations` and `dim_location` concurrently. Do
+    NOT make them tables. Only the atomicity of `create or replace view` makes that safe.
+  - Unpause the two DAGs one at a time until `target/` is per-run. Unpausing with
+    `catchup=False` creates the latest scheduled run immediately, so unpausing both
+    together starts them in the same second. On 2026-10-24 that failed all three tries of
+    the air DAG's `run_dbt_build`, most likely through the seed race, which is now fixed.
+  - A green run is not a healthy run. Retries hide a failed try, and it shows only in
     `try_number`. Relevant to alerting (phase 4c).
-  - Both processes share `target/` (no `--target-path`), and `max_active_runs` is unset,
-    so a backfill collides with itself.
-  - Agreed direction: seed out of the daily run (`--exclude tag:seed_layer`) into a
-    manual DAG, and a per-run `--target-path` (not derived from `run_id`). No ADR — every
-    part is revertible.
 - **`dbt build --select +fct_air_quality` also runs a test on `fct_weather`.** Default
   indirect selection is `eager`: a test is selected when any of its parents is, and
   `relationships` on `fct_weather` has `dim_location` as a parent. On an empty schema the

@@ -29,7 +29,10 @@ Phases 1–3 and steps 4a–4b are done; numbering is kept so references stay st
 - **4c. Make failures visible: alerting** (#48). A test lives inside the DAG, so "the
   pipeline did not run at all" is caught by neither `source freshness` nor any mart test —
   only by an external observer. "The run was green" is not enough as a health criterion:
-  a retried task hides a failure (see the two-DAG race in `CLAUDE.md`).
+  a retried task hides a failure (see Known open defects in `CLAUDE.md`).
+  A per-run dbt `--target-path` is part of this step. With a shared `target/`, the daily
+  DAGs overwrite each other's `run_results.json`, so an alert or a post-mortem that reads
+  dbt artifacts may read the other DAG's run.
 - **4d. Refactor the existing Terraform.** Done when `terraform/` contains no resource
   whose purpose and shape the owner cannot defend at review.
 - **4e. Decouple dbt from Airflow** (they share one image today). The Cosmos question is

@@ -26,3 +26,5 @@ models:
 seeds:
   dbt_project:
     +schema: staging
+    +tags:
+      - seed_layer

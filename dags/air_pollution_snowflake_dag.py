@@ -27,6 +27,9 @@ def air_pollution_snowflake_dag():
 
     Flow:
         1. ``get_cities_config`` — load the list of cities to process from ``cities_config.csv``.
+           Read from the CSV, not from the seed table: after a CSV change, run
+           ``dbt_seed_dag`` by hand, or the new city's rows fail ``not_null`` on
+           ``location_id`` in the marts.
         2. ``extract_data`` — for each city, fetch data from the OpenWeather API and write
            the raw JSON payload to S3 (bronze layer), partitioned by date and city.
         3. ``load_to_snowflake`` — ``COPY INTO`` the raw Snowflake table from the S3 stage,
@@ -34,6 +37,8 @@ def air_pollution_snowflake_dag():
            (ADR-0004); tolerates a skipped city extract (#43).
         4. ``run_dbt_source_freshness`` — assert that the source data meets freshness SLAs.
         5. ``run_dbt_build`` — build and test all dbt models downstream of the raw source.
+           Seeds are excluded (``--exclude tag:seed_layer``); they are loaded only
+           by ``dbt_seed_dag``.
     """
 
     @task
@@ -100,18 +105,20 @@ def air_pollution_snowflake_dag():
 
     run_dbt_source_freshness = BashOperator(
         task_id="run_dbt_source_freshness",
-        bash_command=build_dbt_command("source freshness", "source:openweather_air_pollution"),
+        bash_command=build_dbt_command("source freshness", select="source:openweather_air_pollution"),
     )
 
     run_dbt_build = BashOperator(
         task_id="run_dbt_build",
-        bash_command=build_dbt_command("build", "+fct_air_quality"),
+        bash_command=build_dbt_command("build", select="+fct_air_quality", exclude="tag:seed_layer"),
     )
 
     get_cities_config_task = get_cities_config()
     extract_tasks_group = extract_data.expand(city_info=get_cities_config_task)
-    # logical_date is injected by Airflow at runtime, not a missing argument
-    load_to_snowflake_task = load_to_snowflake()  # type: ignore[call-arg]
+    # call-arg: logical_date is injected by Airflow at runtime, not a missing argument.
+    # misc: Airflow types the decorated task's __call__ as an instance attribute, so mypy
+    # cannot resolve the call at all.
+    load_to_snowflake_task = load_to_snowflake()  # type: ignore[call-arg, misc]
 
     extract_tasks_group >> load_to_snowflake_task >> run_dbt_source_freshness >> run_dbt_build
 
